@@ -34,7 +34,10 @@ export function buildScanPath(url: string, type: HomeScanType): string {
 
 export async function signInWithGoogle(nextPath: string): Promise<void> {
   const supabase = createClient();
-  const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
+
+  sessionStorage.setItem("vibepatch_auth_next", nextPath);
+
+  const redirectTo = `${window.location.origin}/auth/callback`;
 
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "google",

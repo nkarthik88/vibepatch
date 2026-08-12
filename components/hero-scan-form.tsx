@@ -20,8 +20,13 @@ export function HeroScanForm() {
   const [loading, setLoading] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingPath, setPendingPath] = useState("/scan");
+  const [authError, setAuthError] = useState(false);
 
   useEffect(() => {
+    if (searchParams.get("error") === "auth") {
+      setAuthError(true);
+    }
+
     if (searchParams.get("auth") === "required") {
       const next = searchParams.get("next") ?? "/scan";
       setPendingPath(next);
@@ -106,6 +111,13 @@ export function HeroScanForm() {
         <p className="mt-4 text-xs font-medium text-[#A1A1AA]">
           Free for public repos · No credit card required
         </p>
+
+        {authError && (
+          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            Google sign-in failed. Please try again — if it keeps failing, confirm Supabase
+            redirect URL is set to <code className="font-mono text-xs">/auth/callback</code>.
+          </p>
+        )}
       </form>
 
       <AuthSignInModal
