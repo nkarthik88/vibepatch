@@ -36,6 +36,9 @@ export async function signInWithGoogle(nextPath: string): Promise<void> {
   const supabase = createClient();
 
   sessionStorage.setItem("vibepatch_auth_next", nextPath);
+  document.cookie = `vibepatch_auth_next=${encodeURIComponent(nextPath)}; path=/; max-age=600; SameSite=Lax${
+    window.location.protocol === "https:" ? "; Secure" : ""
+  }`;
 
   const redirectTo = `${window.location.origin}/auth/callback`;
 
