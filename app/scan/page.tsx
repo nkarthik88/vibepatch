@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState, useCallback } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, Bot, Lock, Sparkles } from "lucide-react";
 import { ComingSoonModal } from "@/components/coming-soon-modal";
@@ -61,7 +61,9 @@ async function fetchWithTimeout(
 
 function ScanContent() {
   const searchParams = useSearchParams();
-  const url = searchParams.get("url") || "https://example.com";
+  const router = useRouter();
+  const urlParam = searchParams.get("url");
+  const url = urlParam || "";
   const scanType = (searchParams.get("type") || "security") as ScanType;
 
   const [jobState, setJobState] = useState<JobPollState | null>(null);
@@ -103,6 +105,14 @@ function ScanContent() {
   }, []);
 
   useEffect(() => {
+    if (!urlParam) {
+      router.replace("/config");
+    }
+  }, [urlParam, router]);
+
+  useEffect(() => {
+    if (!url) return;
+
     let cancelled = false;
 
     async function failScan(message: string) {
@@ -247,6 +257,10 @@ function ScanContent() {
       cancelled = true;
     };
   }, [url, scanType, pollJob, pushLog]);
+
+  if (!url) {
+    return <div className="p-12 text-center text-muted">Redirecting to scan setup...</div>;
+  }
 
   const handleAutoFixClick = () => {
     setComingSoonOpen(true);

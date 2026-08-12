@@ -18,6 +18,7 @@ export interface ScanResult {
   headers: Record<string, string>;
   hasLlmsTxt: boolean;
   scanType?: ScanType;
+  securityScore?: number;
   seoScore?: number;
   aeoScore?: number;
   seoMetrics?: {

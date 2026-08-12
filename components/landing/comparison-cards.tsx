@@ -1,20 +1,7 @@
 const COMPARISONS = [
   {
-    name: "VibePatch AI",
-    price: "$19",
-    plan: "Pro Plan",
-    highlighted: true,
-    features: [
-      { text: "1-Click Automated GitHub PR", included: true },
-      { text: "Unlimited Public Scans", included: true },
-      { text: "MCP Terminal Access", included: true },
-      { text: "5 Auto PR Fixes/mo", included: true },
-      { text: "Real-time Monitoring", included: true },
-    ],
-  },
-  {
     name: "CheckVibe",
-    price: "$24",
+    price: "$19",
     plan: "Standard",
     highlighted: false,
     features: [
@@ -36,6 +23,19 @@ const COMPARISONS = [
       { text: "No Auto Remediation", included: false },
       { text: "No MCP Support", included: false },
       { text: "No GitHub PR", included: false },
+    ],
+  },
+  {
+    name: "VibePatch AI",
+    price: "$24",
+    plan: "Pro Plan",
+    highlighted: true,
+    features: [
+      { text: "1-Click Automated GitHub PR", included: true },
+      { text: "Unlimited Public Scans", included: true },
+      { text: "MCP Terminal Access", included: true },
+      { text: "5 Auto PR Fixes/mo", included: true },
+      { text: "Real-time Monitoring", included: true },
     ],
   },
 ] as const;

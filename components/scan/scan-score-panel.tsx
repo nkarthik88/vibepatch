@@ -84,6 +84,42 @@ export function ScanScorePanel({
               sub: "of 4 core tags",
             },
           ]
+      : scanType === "full"
+        ? [
+            {
+              label: "Security",
+              value: result?.securityScore ?? 0,
+              color:
+                (result?.securityScore ?? 0) >= 80
+                  ? "text-[#22C55E]"
+                  : (result?.securityScore ?? 0) >= 60
+                    ? "text-[#EAB308]"
+                    : "text-[#EF4444]",
+              sub: "leak & header scan",
+            },
+            {
+              label: "SEO",
+              value: result?.seoScore ?? 0,
+              color:
+                (result?.seoScore ?? 0) >= 80
+                  ? "text-[#22C55E]"
+                  : (result?.seoScore ?? 0) >= 60
+                    ? "text-[#EAB308]"
+                    : "text-[#EF4444]",
+              sub: "meta & structure",
+            },
+            {
+              label: "AEO / GEO",
+              value: result?.aeoScore ?? 0,
+              color:
+                (result?.aeoScore ?? 0) >= 80
+                  ? "text-[#22C55E]"
+                  : (result?.aeoScore ?? 0) >= 60
+                    ? "text-[#EAB308]"
+                    : "text-[#EF4444]",
+              sub: "AI crawler readiness",
+            },
+          ]
         : [
             {
               label: "Critical",

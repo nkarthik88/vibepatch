@@ -43,6 +43,8 @@ export function AgentTerminal({
 
   const showSpinner = loading && !failed;
 
+  const hasRunningStep = displaySteps.some((step) => step.status === "running");
+
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_2px_8px_rgba(0,0,0,0.05)]">
       <div className="flex items-center gap-1.5 border-b border-muted-bg bg-[#FAFAFA] px-4 py-3">
@@ -80,7 +82,7 @@ export function AgentTerminal({
           <div className="mt-2 text-[#EF4444]">▸ Error: {errorMessage}</div>
         )}
 
-        {showSpinner && displaySteps.length > 0 && (
+        {showSpinner && (displaySteps.length === 0 || hasRunningStep) && (
           <div className="flex items-center gap-2 text-[#A1A1AA]">
             <span className="inline-block h-[7px] w-[7px] animate-pulse-dot rounded-full bg-[#22C55E]" />
             Processing...

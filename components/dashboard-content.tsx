@@ -1,20 +1,12 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  GitPullRequest,
-  Plus,
-  Server,
-} from "lucide-react";
+import { ExternalLink, GitPullRequest } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { MCP_CONFIG } from "@/lib/constants";
+import { NewScanButton } from "@/components/new-scan-dialog";
 import type { DashboardRepository, DashboardScan, DbPrFix } from "@/lib/db";
 
 interface DashboardContentProps {
@@ -23,30 +15,11 @@ interface DashboardContentProps {
   scans: DashboardScan[];
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <Button variant="outline" size="sm" onClick={handleCopy}>
-      {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-      {copied ? "Copied" : "Copy JSON"}
-    </Button>
-  );
-}
-
 export function DashboardContent({
   repositories,
   prFixes,
   scans,
 }: DashboardContentProps) {
-  const mcpJson = JSON.stringify(MCP_CONFIG, null, 2);
-
   const statusVariant = (s: string) => {
     if (s === "merged") return "success" as const;
     if (s === "open") return "default" as const;
@@ -64,17 +37,11 @@ export function DashboardContent({
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-3xl font-bold">Dashboard</h1>
-          <p className="mt-1 text-muted">Monitor repos, PRs, and MCP integration.</p>
+          <p className="mt-1 text-muted">Monitor repositories and scan history.</p>
         </div>
-        <Button asChild>
-          <Link href="/config">
-            <Plus className="h-4 w-4" />
-            New scan
-          </Link>
-        </Button>
+        <NewScanButton />
       </div>
 
-      {/* Connected repositories */}
       <section className="mb-10">
         <h2 className="mb-4 text-xl font-semibold">Connected repositories</h2>
         <Card>
@@ -126,7 +93,9 @@ export function DashboardContent({
                       </td>
                       <td className="p-4">
                         <Button variant="ghost" size="sm" asChild>
-                          <Link href={`/scan?url=https://${repo.name}.vercel.app`}>
+                          <Link
+                            href={`/config?url=${encodeURIComponent(`https://${repo.name}.vercel.app`)}`}
+                          >
                             Scan
                           </Link>
                         </Button>
@@ -140,7 +109,6 @@ export function DashboardContent({
         </Card>
       </section>
 
-      {/* Scan history */}
       <section className="mb-10">
         <h2 className="mb-4 text-xl font-semibold">Recent scans</h2>
         <Card>
@@ -160,9 +128,13 @@ export function DashboardContent({
                   <tr>
                     <td colSpan={5} className="p-8 text-center text-muted">
                       No scans yet.{" "}
-                      <Link href="/config" className="text-primary underline">
+                      <button
+                        type="button"
+                        className="text-primary underline"
+                        onClick={() => document.querySelector<HTMLButtonElement>('[data-new-scan]')?.click()}
+                      >
                         Run your first scan
-                      </Link>
+                      </button>
                     </td>
                   </tr>
                 ) : (
@@ -198,14 +170,13 @@ export function DashboardContent({
         </Card>
       </section>
 
-      {/* PR history */}
       <section className="mb-10">
         <h2 className="mb-4 text-xl font-semibold">PR fix history</h2>
         <div className="space-y-3">
           {prFixes.length === 0 ? (
             <Card>
               <CardContent className="p-8 text-center text-muted">
-                No fix PRs yet. Complete a scan and click &quot;Fix All &amp; Open GitHub PR&quot;.
+                No fix PRs yet. Complete a scan and use Auto-Fix when it launches.
               </CardContent>
             </Card>
           ) : (
@@ -250,40 +221,6 @@ export function DashboardContent({
             ))
           )}
         </div>
-      </section>
-
-      {/* MCP Server setup */}
-      <section>
-        <h2 className="mb-4 text-xl font-semibold">MCP Server setup</h2>
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
-                <Server className="h-5 w-5 text-primary" />
-              </div>
-              <div>
-                <CardTitle className="text-base">Cursor / Claude MCP integration</CardTitle>
-                <CardDescription>
-                  Add this to your MCP config to enable VibePatch in your IDE.
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="relative">
-              <pre className="overflow-x-auto rounded-xl border border-border bg-muted-bg p-4 text-xs leading-relaxed">
-                <code className="font-mono">{mcpJson}</code>
-              </pre>
-              <div className="absolute right-3 top-3">
-                <CopyButton text={mcpJson} />
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-muted">
-              Replace <code className="rounded bg-muted-bg px-1">vp_live_your_key_here</code> with
-              your API key from Settings.
-            </p>
-          </CardContent>
-        </Card>
       </section>
     </div>
   );

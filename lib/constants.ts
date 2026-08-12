@@ -2,7 +2,7 @@ export const BRAND = {
   name: "VibePatch AI",
   domain: "vibepatch.ai",
   tagline: "Find leaked API keys. Fix them with one PR.",
-  price: 19,
+  price: 24,
 } as const;
 
 export const SCAN_OPTIONS = [

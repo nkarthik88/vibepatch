@@ -113,6 +113,23 @@ async function runSdkOrchestration(job: AgentJob): Promise<boolean> {
   ]);
 }
 
+async function appendFullAuditStep(
+  jobId: string,
+  phase: "security" | "seo" | "aeo",
+  status: "running" | "completed"
+) {
+  const labels = {
+    security: "Running Security Audit...",
+    seo: "Running SEO Audit...",
+    aeo: "Running AEO Audit...",
+  };
+
+  await appendJobStep(jobId, {
+    step: labels[phase],
+    status,
+  });
+}
+
 async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>> {
   const ctx = getJobContext();
   const input = job.input as unknown as AuditJobInput;
@@ -120,7 +137,7 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
 
   const bundle = ctx.artifacts.bundle;
   const leaks = ctx.artifacts.leaks ?? [];
-  const healthScore = ctx.artifacts.healthScore ?? 0;
+  const securityScore = ctx.artifacts.healthScore ?? 0;
 
   if (!bundle) {
     throw new Error("Audit pipeline missing bundle artifacts");
@@ -130,6 +147,10 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
   let seoSummary = "";
   let seoScore = 0;
   let aeoScore = 0;
+
+  if (scanType === "full") {
+    await appendFullAuditStep(job.id, "seo", "running");
+  }
 
   await appendJobStep(job.id, {
     step: "Generating scan summaries...",
@@ -148,12 +169,25 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
   seoScore = summaries.seoScore;
   aeoScore = summaries.aeoScore;
 
+  if (scanType === "full") {
+    await appendFullAuditStep(job.id, "seo", "completed");
+    await appendFullAuditStep(job.id, "aeo", "running");
+    await appendFullAuditStep(job.id, "aeo", "completed");
+  }
+
+  await appendJobStep(job.id, {
+    step: "Generating scan summaries...",
+    status: "completed",
+  });
+
   const displayScore =
     scanType === "seo"
       ? seoScore
       : scanType === "aeo"
         ? aeoScore
-        : healthScore;
+        : scanType === "full"
+          ? Math.round((securityScore + seoScore + aeoScore) / 3)
+          : securityScore;
 
   const seoSignals = parseSeoSignals(bundle.html);
   const aeoSignals = parseAeoSignals(bundle.html, bundle.hasLlmsTxt);
@@ -167,6 +201,7 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
     headers: bundle.headers,
     hasLlmsTxt: bundle.hasLlmsTxt,
     scanType,
+    securityScore,
     seoScore,
     aeoScore,
     seoMetrics: {
@@ -191,8 +226,11 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
 
   const output = { ...scanResult, scanId: saved?.id ?? null };
 
+  const finalStepMessage =
+    scanType === "full" ? "Full All-in-One Audit complete" : "Scan completed";
+
   await appendJobStep(job.id, {
-    step: "Scan completed",
+    step: finalStepMessage,
     status: "completed",
     output: { healthScore: displayScore, leakCount: leaks.length, scanType },
   });
@@ -222,27 +260,43 @@ async function finalizeFixJob(job: AgentJob): Promise<Record<string, unknown>> {
 
 async function runDeterministicAudit(job: AgentJob): Promise<void> {
   const input = job.input as unknown as AuditJobInput;
+  const scanType = input.scanType ?? "full";
   await transitionJob(job.id, "auditing");
 
-  await appendJobStep(job.id, {
-    step: `Fetching HTML from ${input.url}...`,
-    status: "running",
-  });
+  if (scanType === "full") {
+    await appendFullAuditStep(job.id, "security", "running");
+  } else {
+    await appendJobStep(job.id, {
+      step: `Fetching HTML from ${input.url}...`,
+      status: "running",
+    });
+  }
 
   const bundle = await executeFetchBundle(input.url);
 
-  await appendJobStep(job.id, {
-    step: "Fetching HTML complete",
-    status: "completed",
-    output: { bundleCount: bundle.bundles.length },
-  });
+  if (scanType === "full") {
+    await appendJobStep(job.id, {
+      step: "Scanning bundles for leaked secrets...",
+      status: "running",
+    });
+  } else {
+    await appendJobStep(job.id, {
+      step: "Fetching HTML complete",
+      status: "completed",
+      output: { bundleCount: bundle.bundles.length },
+    });
 
-  await appendJobStep(job.id, {
-    step: "Scanning bundles for leaked secrets...",
-    status: "running",
-  });
+    await appendJobStep(job.id, {
+      step: "Scanning bundles for leaked secrets...",
+      status: "running",
+    });
+  }
 
   await executeGrepLeaks({ html: bundle.html, bundles: bundle.bundles });
+
+  if (scanType === "full") {
+    await appendFullAuditStep(job.id, "security", "completed");
+  }
 
   await finalizeAuditJob(job);
 }
@@ -303,6 +357,11 @@ export async function runAgentJob(jobId: string): Promise<void> {
           if (job.type === "fix") {
             await finalizeFixJob(job);
           } else {
+            const auditInput = job.input as unknown as AuditJobInput;
+            const scanType = auditInput.scanType ?? "full";
+            if (scanType === "full") {
+              await appendFullAuditStep(job.id, "security", "completed");
+            }
             await finalizeAuditJob(job);
           }
           return;
