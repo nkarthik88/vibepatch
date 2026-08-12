@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { after } from "next/server";
-import { triggerAgentJob } from "@/lib/agent/loop";
 import { createJob } from "@/lib/db/jobs";
 import type { ScanType } from "@/lib/types";
 
@@ -29,12 +27,8 @@ export async function POST(request: NextRequest) {
       input: { url: normalizedUrl, scanType },
     });
 
-    after(() => {
-      triggerAgentJob(job.id);
-    });
-
     return NextResponse.json(
-      { jobId: job.id, status: job.status },
+      { jobId: job.id, status: job.status, runUrl: `/api/jobs/${job.id}/run` },
       { status: 202 }
     );
   } catch (error) {

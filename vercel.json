@@ -19,6 +19,9 @@
     },
     "app/api/github/pr/route.ts": {
       "maxDuration": 60
+    },
+    "app/api/jobs/[id]/run/route.ts": {
+      "maxDuration": 60
     }
   }
 }

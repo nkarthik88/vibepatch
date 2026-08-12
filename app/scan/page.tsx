@@ -82,6 +82,10 @@ function ScanContent() {
 
         const { jobId } = await res.json();
 
+        void fetch(`/api/jobs/${jobId}/run`, { method: "POST" }).catch((runError) => {
+          console.error("Failed to start agent job run:", runError);
+        });
+
         const poll = async () => {
           if (cancelled) return;
           const state = await pollJob(jobId);

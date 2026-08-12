@@ -33,7 +33,9 @@ export function AgentTerminal({ steps, url, loading }: AgentTerminalProps) {
           <div className="text-[#A1A1AA]">$ vibepatch scan {url}</div>
         )}
         {steps.length === 0 && loading && (
-          <div className="animate-term-line text-[#52525B] opacity-0">▸ Enqueueing agent job...</div>
+          <div className="animate-term-line text-[#52525B] opacity-0">
+            ▸ Starting agent scan...
+          </div>
         )}
         {steps.map((step, i) => (
           <div
