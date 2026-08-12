@@ -13,7 +13,13 @@ import { ScanScorePanel } from "@/components/scan/scan-score-panel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { AgentStep, JobStatus } from "@/lib/agent/types";
-import type { ScanResult } from "@/lib/types";
+import type { ScanResult, ScanType } from "@/lib/types";
+import {
+  leaksSectionTitle,
+  reportTitle,
+  shouldShowAeoSummary,
+  shouldShowSeoSummary,
+} from "@/lib/scan-labels";
 
 const POLL_INTERVAL_MS = 1500;
 const POLL_TIMEOUT_MS = 120_000;
@@ -56,7 +62,7 @@ async function fetchWithTimeout(
 function ScanContent() {
   const searchParams = useSearchParams();
   const url = searchParams.get("url") || "https://example.com";
-  const scanType = searchParams.get("type") || "full";
+  const scanType = (searchParams.get("type") || "security") as ScanType;
 
   const [jobState, setJobState] = useState<JobPollState | null>(null);
   const [localLogs, setLocalLogs] = useState<TerminalLog[]>([]);
@@ -253,7 +259,9 @@ function ScanContent() {
           <div className="mb-1.5 text-xs font-semibold tracking-[0.5px] text-[#A1A1AA]">
             Scanning · {getDomain(url)}
           </div>
-          <h1 className="text-4xl font-extrabold tracking-[-1.2px]">Security Report</h1>
+          <h1 className="text-4xl font-extrabold tracking-[-1.2px]">
+            {reportTitle(scanType)}
+          </h1>
         </div>
 
         <AgentTerminal
@@ -290,14 +298,21 @@ function ScanContent() {
     );
   }
 
+  const effectiveType = (result.scanType ?? scanType) as ScanType;
+  const showSeo = shouldShowSeoSummary(effectiveType);
+  const showAeo = shouldShowAeoSummary(effectiveType);
+  const showCodeDiff = effectiveType === "security" || effectiveType === "full";
+
   return (
     <div className="animate-fade-up mx-auto max-w-7xl px-4 py-11 sm:px-8">
       <div className="mb-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="mb-1.5 text-xs font-semibold tracking-[0.5px] text-[#A1A1AA]">
-            Scan Complete · {getDomain(result.url)}
+            Scan Complete · {getDomain(result.url)} · {effectiveType.toUpperCase()}
           </div>
-          <h1 className="text-4xl font-extrabold tracking-[-1.2px]">Security Report</h1>
+          <h1 className="text-4xl font-extrabold tracking-[-1.2px]">
+            {reportTitle(effectiveType)}
+          </h1>
         </div>
         <Button
           size="lg"
@@ -319,43 +334,72 @@ function ScanContent() {
       )}
 
       <div className="mb-5">
-        <ScanScorePanel score={result.healthScore} leaks={result.leaks} />
-      </div>
-
-      <div className="mb-5 grid gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
-          <div className="mb-3 flex items-center gap-2 text-sm font-bold">
-            <Bot className="h-4 w-4 text-primary" />
-            AEO Summary
-          </div>
-          <p className="text-sm leading-relaxed text-muted">{result.aeoSummary}</p>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
-          <div className="mb-3 flex items-center gap-2 text-sm font-bold">
-            <Lock className="h-4 w-4 text-primary" />
-            SEO Summary
-          </div>
-          <p className="text-sm leading-relaxed text-muted">{result.seoSummary}</p>
-        </div>
-      </div>
-
-      <section className="mb-5">
-        <h2 className="mb-3 text-lg font-bold">
-          Key leaks found ({result.leaks.length})
-        </h2>
-        <div className="flex flex-col gap-2.5">
-          {result.leaks.map((leak) => (
-            <LeakRow key={leak.id} leak={leak} />
-          ))}
-        </div>
-      </section>
-
-      <section className="mb-8">
-        <CodeDiff
-          before={result.clientBundleSnippet || "// No client bundle snippet"}
-          after={result.proxyFixSnippet || "// Proxy route will be generated"}
+        <ScanScorePanel
+          score={result.healthScore}
+          leaks={result.leaks}
+          scanType={effectiveType}
+          result={result}
         />
-      </section>
+      </div>
+
+      <div
+        className={`mb-5 grid gap-4 ${showSeo && showAeo ? "lg:grid-cols-2" : "grid-cols-1"}`}
+      >
+        {showAeo && (
+          <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
+            <div className="mb-3 flex items-center gap-2 text-sm font-bold">
+              <Bot className="h-4 w-4 text-primary" />
+              AEO / GEO Summary
+              {result.aeoScore != null && result.aeoScore > 0 && (
+                <Badge variant="secondary">{result.aeoScore}/100</Badge>
+              )}
+            </div>
+            <p className="whitespace-pre-line text-sm leading-relaxed text-muted">
+              {result.aeoSummary}
+            </p>
+          </div>
+        )}
+        {showSeo && (
+          <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
+            <div className="mb-3 flex items-center gap-2 text-sm font-bold">
+              <Lock className="h-4 w-4 text-primary" />
+              SEO Summary
+              {result.seoScore != null && result.seoScore > 0 && (
+                <Badge variant="secondary">{result.seoScore}/100</Badge>
+              )}
+            </div>
+            <p className="whitespace-pre-line text-sm leading-relaxed text-muted">
+              {result.seoSummary}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {(effectiveType === "security" || effectiveType === "full") && (
+        <section className="mb-5">
+          <h2 className="mb-3 text-lg font-bold">
+            {leaksSectionTitle(effectiveType)} ({result.leaks.length})
+          </h2>
+          {result.leaks.length === 0 ? (
+            <p className="text-sm text-muted">No critical security leaks detected.</p>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {result.leaks.map((leak) => (
+                <LeakRow key={leak.id} leak={leak} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {showCodeDiff && (
+        <section className="mb-8">
+          <CodeDiff
+            before={result.clientBundleSnippet || "// No client bundle snippet"}
+            after={result.proxyFixSnippet || "// Proxy route will be generated"}
+          />
+        </section>
+      )}
 
       <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
         <Button

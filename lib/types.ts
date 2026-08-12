@@ -17,6 +17,21 @@ export interface ScanResult {
   seoSummary: string;
   headers: Record<string, string>;
   hasLlmsTxt: boolean;
+  scanType?: ScanType;
+  seoScore?: number;
+  aeoScore?: number;
+  seoMetrics?: {
+    titleLength: number;
+    descriptionLength: number;
+    h1Count: number;
+    hasTitle: boolean;
+    hasDescription: boolean;
+  };
+  aeoMetrics?: {
+    jsonLdBlocks: number;
+    ogTagCount: number;
+    hasLlmsTxt: boolean;
+  };
   clientBundleSnippet?: string;
   proxyFixSnippet?: string;
   scannedAt: string;

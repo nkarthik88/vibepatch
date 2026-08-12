@@ -8,7 +8,7 @@ import {
   updateJobStatus,
 } from "@/lib/db/jobs";
 import { saveScan } from "@/lib/db";
-import { generateAiSummaries } from "@/lib/scanner";
+import { generateScanSummaries, parseAeoSignals, parseSeoSignals } from "@/lib/agent/summary";
 import {
   createVibePatchMcpServer,
   executeFetchBundle,
@@ -128,29 +128,59 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
 
   let aeoSummary = "";
   let seoSummary = "";
+  let seoScore = 0;
+  let aeoScore = 0;
 
-  if (scanType !== "security") {
-    const summaries = await generateAiSummaries(
-      bundle.url,
-      bundle.html,
-      bundle.hasLlmsTxt,
-      bundle.headers
-    );
-    aeoSummary = summaries.aeoSummary;
-    seoSummary = summaries.seoSummary;
-  } else {
-    aeoSummary = "AEO audit not included in security-only scan.";
-    seoSummary = "SEO audit not included in security-only scan.";
-  }
+  await appendJobStep(job.id, {
+    step: "Generating scan summaries...",
+    status: "running",
+  });
+
+  const summaries = await generateScanSummaries({
+    url: bundle.url,
+    html: bundle.html,
+    hasLlmsTxt: bundle.hasLlmsTxt,
+    headers: bundle.headers,
+    scanType,
+  });
+  aeoSummary = summaries.aeoSummary;
+  seoSummary = summaries.seoSummary;
+  seoScore = summaries.seoScore;
+  aeoScore = summaries.aeoScore;
+
+  const displayScore =
+    scanType === "seo"
+      ? seoScore
+      : scanType === "aeo"
+        ? aeoScore
+        : healthScore;
+
+  const seoSignals = parseSeoSignals(bundle.html);
+  const aeoSignals = parseAeoSignals(bundle.html, bundle.hasLlmsTxt);
 
   const scanResult: ScanResult = {
     url: bundle.url,
-    healthScore,
+    healthScore: displayScore,
     leaks,
     aeoSummary,
     seoSummary,
     headers: bundle.headers,
     hasLlmsTxt: bundle.hasLlmsTxt,
+    scanType,
+    seoScore,
+    aeoScore,
+    seoMetrics: {
+      titleLength: seoSignals.titleLength,
+      descriptionLength: seoSignals.descriptionLength,
+      h1Count: seoSignals.h1Count,
+      hasTitle: Boolean(seoSignals.title),
+      hasDescription: Boolean(seoSignals.description),
+    },
+    aeoMetrics: {
+      jsonLdBlocks: aeoSignals.jsonLdBlocks,
+      ogTagCount: aeoSignals.ogTags.length,
+      hasLlmsTxt: bundle.hasLlmsTxt,
+    },
     clientBundleSnippet:
       bundle.bundles[0]?.content.slice(0, 500) ?? bundle.html.slice(0, 500),
     proxyFixSnippet: ctx.artifacts.proxyCode ?? DEFAULT_PROXY_SNIPPET,
@@ -164,7 +194,7 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
   await appendJobStep(job.id, {
     step: "Scan completed",
     status: "completed",
-    output: { healthScore, leakCount: leaks.length },
+    output: { healthScore: displayScore, leakCount: leaks.length, scanType },
   });
 
   await transitionJob(job.id, "completed", { output });

@@ -200,52 +200,13 @@ export async function generateAiSummaries(
   hasLlmsTxt: boolean,
   headers: Record<string, string>
 ): Promise<{ aeoSummary: string; seoSummary: string }> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-
-  if (!apiKey) {
-    return {
-      aeoSummary:
-        "Your site lacks llms.txt and structured AI-readable content. Add an llms.txt file and semantic HTML for better Answer Engine visibility.",
-      seoSummary:
-        "Meta description and Open Graph tags need improvement. Ensure unique titles and descriptions for each page to boost search rankings.",
-    };
-  }
-
-  try {
-    const Anthropic = (await import("@anthropic-ai/sdk")).default;
-    const client = new Anthropic({ apiKey });
-
-    const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-    const descMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i);
-    const context = `URL: ${url}
-Title: ${titleMatch?.[1] || "N/A"}
-Description: ${descMatch?.[1] || "N/A"}
-Has llms.txt: ${hasLlmsTxt}
-Security headers present: ${Object.keys(headers).filter((h) => h.includes("security") || h.startsWith("x-")).join(", ") || "none"}`;
-
-    const message = await client.messages.create({
-      model: "claude-3-5-haiku-20241022",
-      max_tokens: 200,
-      messages: [
-        {
-          role: "user",
-          content: `Analyze this website for AEO and SEO. Return exactly 2 sentences: first for AEO (Answer Engine Optimization), second for SEO. Be specific and actionable.\n\n${context}`,
-        },
-      ],
-    });
-
-    const text =
-      message.content[0].type === "text" ? message.content[0].text : "";
-    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
-
-    return {
-      aeoSummary: sentences[0] || "Add llms.txt and structured data for AI crawler visibility.",
-      seoSummary: sentences[1] || "Improve meta tags and page titles for search engine rankings.",
-    };
-  } catch {
-    return {
-      aeoSummary: "AI summary unavailable. Configure ANTHROPIC_API_KEY for live analysis.",
-      seoSummary: "AI summary unavailable. Configure ANTHROPIC_API_KEY for live analysis.",
-    };
-  }
+  const { generateScanSummaries } = await import("@/lib/agent/summary");
+  const result = await generateScanSummaries({
+    url,
+    html,
+    hasLlmsTxt,
+    headers,
+    scanType: "full",
+  });
+  return { aeoSummary: result.aeoSummary, seoSummary: result.seoSummary };
 }
