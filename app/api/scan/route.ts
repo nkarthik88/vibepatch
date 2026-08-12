@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createJob } from "@/lib/db/jobs";
+import { appendJobStep, createJob } from "@/lib/db/jobs";
 import type { ScanType } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
@@ -25,6 +25,11 @@ export async function POST(request: NextRequest) {
     const job = await createJob({
       type: "audit",
       input: { url: normalizedUrl, scanType },
+    });
+
+    await appendJobStep(job.id, {
+      step: "Job enqueued — waiting for agent worker",
+      status: "completed",
     });
 
     return NextResponse.json(

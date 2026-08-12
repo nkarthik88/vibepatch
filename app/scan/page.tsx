@@ -7,13 +7,17 @@ import { AlertTriangle, Bot, Lock, Sparkles } from "lucide-react";
 import { ComingSoonModal } from "@/components/coming-soon-modal";
 import { createClient } from "@/lib/supabase/client";
 import { CodeDiff } from "@/components/code-diff";
-import { AgentTerminal } from "@/components/scan/agent-terminal";
+import { AgentTerminal, type TerminalLog } from "@/components/scan/agent-terminal";
 import { LeakRow } from "@/components/scan/leak-row";
 import { ScanScorePanel } from "@/components/scan/scan-score-panel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { AgentStep, JobStatus } from "@/lib/agent/types";
 import type { ScanResult } from "@/lib/types";
+
+const POLL_INTERVAL_MS = 1500;
+const POLL_TIMEOUT_MS = 120_000;
+const RUN_TIMEOUT_MS = 55_000;
 
 interface JobPollState {
   jobId: string;
@@ -30,17 +34,45 @@ function getDomain(url: string) {
   }
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function ScanContent() {
   const searchParams = useSearchParams();
   const url = searchParams.get("url") || "https://example.com";
   const scanType = searchParams.get("type") || "full";
 
   const [jobState, setJobState] = useState<JobPollState | null>(null);
+  const [localLogs, setLocalLogs] = useState<TerminalLog[]>([]);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [comingSoonOpen, setComingSoonOpen] = useState(false);
   const [userEmail, setUserEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  const pushLog = useCallback((step: string, status: TerminalLog["status"]) => {
+    setLocalLogs((prev) => [
+      ...prev,
+      { id: `${Date.now()}-${prev.length}`, step, status },
+    ]);
+  }, []);
 
   useEffect(() => {
     const supabase = createClient();
@@ -51,7 +83,10 @@ function ScanContent() {
 
   const pollJob = useCallback(async (jobId: string): Promise<JobPollState | null> => {
     const res = await fetch(`/api/jobs/${jobId}`);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Failed to poll job (${res.status})`);
+    }
     const data = await res.json();
     return {
       jobId,
@@ -63,71 +98,149 @@ function ScanContent() {
 
   useEffect(() => {
     let cancelled = false;
-    let pollTimer: ReturnType<typeof setTimeout>;
+
+    async function failScan(message: string) {
+      if (cancelled) return;
+      pushLog(message, "failed");
+      setFailed(true);
+      setError(message);
+      setLoading(false);
+    }
 
     async function startScan() {
       setLoading(true);
+      setFailed(false);
       setError(null);
       setResult(null);
       setJobState(null);
+      setLocalLogs([]);
 
       try {
+        pushLog("Submitting scan request...", "running");
+
         const res = await fetch("/api/scan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url, scanType }),
         });
 
-        if (!res.ok) throw new Error("Failed to enqueue scan");
+        const enqueueData = await res.json().catch(() => ({}));
 
-        const { jobId } = await res.json();
+        if (!res.ok) {
+          await failScan(enqueueData.error || "Failed to enqueue scan");
+          return;
+        }
 
-        void fetch(`/api/jobs/${jobId}/run`, { method: "POST" }).catch((runError) => {
-          console.error("Failed to start agent job run:", runError);
-        });
+        const { jobId } = enqueueData as { jobId?: string };
+        if (!jobId) {
+          await failScan("Scan API did not return a job ID");
+          return;
+        }
 
-        const poll = async () => {
-          if (cancelled) return;
-          const state = await pollJob(jobId);
-          if (!state) {
-            setError("Failed to poll job status");
-            setLoading(false);
+        pushLog(`Job created (${jobId.slice(0, 8)}...)`, "completed");
+        pushLog("Starting agent worker...", "running");
+
+        const runPromise = (async () => {
+          try {
+            const runRes = await fetchWithTimeout(
+              `/api/jobs/${jobId}/run`,
+              { method: "POST" },
+              RUN_TIMEOUT_MS
+            );
+            const runData = await runRes.json().catch(() => ({}));
+
+            if (!runRes.ok) {
+              const message =
+                (runData as { error?: string }).error ||
+                `Agent worker failed (${runRes.status})`;
+              pushLog(message, "failed");
+              return { ok: false as const, message };
+            }
+
+            pushLog("Agent worker finished", "completed");
+            return { ok: true as const };
+          } catch (runError) {
+            const message =
+              runError instanceof Error && runError.name === "AbortError"
+                ? "Agent worker timed out after 55s"
+                : runError instanceof Error
+                  ? runError.message
+                  : "Agent worker request failed";
+            pushLog(message, "failed");
+            return { ok: false as const, message };
+          }
+        })();
+
+        const pollStart = Date.now();
+        let runResult: { ok: boolean; message?: string } | null = null;
+
+        while (!cancelled) {
+          if (Date.now() - pollStart > POLL_TIMEOUT_MS) {
+            await failScan("Scan timed out waiting for agent results (120s)");
             return;
           }
 
-          setJobState(state);
+          try {
+            const state = await pollJob(jobId);
+            if (state) {
+              setJobState(state);
 
-          if (state.status === "completed") {
-            const jobRes = await fetch(`/api/jobs/${jobId}`);
-            const jobData = await jobRes.json();
-            setResult(jobData.job.output as ScanResult);
-            setLoading(false);
+              if (state.status === "completed") {
+                const jobRes = await fetch(`/api/jobs/${jobId}`);
+                const jobData = await jobRes.json();
+                setResult(jobData.job.output as ScanResult);
+                setLoading(false);
+                return;
+              }
+
+              if (state.status === "failed") {
+                await failScan(state.error || "Scan job failed");
+                return;
+              }
+            }
+          } catch (pollError) {
+            const message =
+              pollError instanceof Error
+                ? pollError.message
+                : "Failed to poll job status";
+            await failScan(message);
             return;
           }
 
-          if (state.status === "failed") {
-            setError(state.error || "Scan job failed");
-            setLoading(false);
-            return;
+          if (!runResult) {
+            runResult = await Promise.race([
+              runPromise,
+              sleep(POLL_INTERVAL_MS).then(() => null),
+            ]);
+
+            if (runResult && !runResult.ok) {
+              const latest = await pollJob(jobId).catch(() => null);
+              if (latest?.status === "failed") {
+                await failScan(latest.error || runResult.message || "Scan failed");
+                return;
+              }
+              if (latest?.status !== "completed") {
+                await failScan(runResult.message || "Agent worker failed");
+                return;
+              }
+            }
+          } else {
+            await sleep(POLL_INTERVAL_MS);
           }
-
-          pollTimer = setTimeout(poll, 1500);
-        };
-
-        await poll();
-      } catch {
-        setError("Scan failed. Please try again.");
-        setLoading(false);
+        }
+      } catch (scanError) {
+        const message =
+          scanError instanceof Error ? scanError.message : "Scan failed. Please try again.";
+        await failScan(message);
       }
     }
 
-    startScan();
+    void startScan();
 
     return () => {
       cancelled = true;
-      clearTimeout(pollTimer);
     };
-  }, [url, scanType, pollJob]);
+  }, [url, scanType, pollJob, pushLog]);
 
   const handleAutoFixClick = () => {
     setComingSoonOpen(true);
@@ -145,8 +258,11 @@ function ScanContent() {
 
         <AgentTerminal
           steps={jobState?.steps ?? []}
+          localLogs={localLogs}
           url={url}
           loading
+          failed={failed}
+          errorMessage={error}
         />
       </div>
     );
@@ -154,12 +270,22 @@ function ScanContent() {
 
   if (error || !result) {
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
-        <AlertTriangle className="h-8 w-8 text-primary" />
-        <p>{error || "Something went wrong"}</p>
-        <Button asChild>
-          <Link href="/">Try again</Link>
-        </Button>
+      <div className="mx-auto max-w-7xl px-4 py-11 sm:px-8">
+        <AgentTerminal
+          steps={jobState?.steps ?? []}
+          localLogs={localLogs}
+          url={url}
+          loading={false}
+          failed
+          errorMessage={error}
+        />
+        <div className="mt-8 flex flex-col items-center justify-center gap-4">
+          <AlertTriangle className="h-8 w-8 text-primary" />
+          <p className="text-center text-sm text-muted">{error || "Something went wrong"}</p>
+          <Button asChild>
+            <Link href="/">Try again</Link>
+          </Button>
+        </div>
       </div>
     );
   }
@@ -186,9 +312,9 @@ function ScanContent() {
         </Button>
       </div>
 
-      {jobState && jobState.steps.length > 0 && (
+      {((jobState && jobState.steps.length > 0) || localLogs.length > 0) && (
         <div className="mb-5">
-          <AgentTerminal steps={jobState.steps} url={url} />
+          <AgentTerminal steps={jobState?.steps ?? []} localLogs={localLogs} url={url} />
         </div>
       )}
 

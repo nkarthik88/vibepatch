@@ -31,6 +31,8 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(await res.json());
 }`;
 
+const SDK_TIMEOUT_MS = 15_000;
+
 async function transitionJob(
   jobId: string,
   status: import("@/lib/agent/types").JobStatus,
@@ -39,10 +41,7 @@ async function transitionJob(
   return updateJobStatus(jobId, { status, ...extra });
 }
 
-async function runSdkOrchestration(job: AgentJob): Promise<boolean> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return false;
-
+async function runSdkOrchestrationInner(job: AgentJob, apiKey: string): Promise<boolean> {
   const mcpServer = createVibePatchMcpServer();
   const fixInput = job.input as unknown as FixJobInput;
   const auditInput = job.input as unknown as AuditJobInput;
@@ -96,6 +95,24 @@ async function runSdkOrchestration(job: AgentJob): Promise<boolean> {
   }
 }
 
+async function runSdkOrchestration(job: AgentJob): Promise<boolean> {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return false;
+
+  return Promise.race([
+    runSdkOrchestrationInner(job, apiKey),
+    new Promise<boolean>((resolve) => {
+      setTimeout(() => {
+        void appendJobStep(job.id, {
+          step: "Agent SDK timed out — using deterministic pipeline",
+          status: "completed",
+        });
+        resolve(false);
+      }, SDK_TIMEOUT_MS);
+    }),
+  ]);
+}
+
 async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>> {
   const ctx = getJobContext();
   const input = job.input as unknown as AuditJobInput;
@@ -144,6 +161,12 @@ async function finalizeAuditJob(job: AgentJob): Promise<Record<string, unknown>>
 
   const output = { ...scanResult, scanId: saved?.id ?? null };
 
+  await appendJobStep(job.id, {
+    step: "Scan completed",
+    status: "completed",
+    output: { healthScore, leakCount: leaks.length },
+  });
+
   await transitionJob(job.id, "completed", { output });
 
   return output;
@@ -171,7 +194,24 @@ async function runDeterministicAudit(job: AgentJob): Promise<void> {
   const input = job.input as unknown as AuditJobInput;
   await transitionJob(job.id, "auditing");
 
+  await appendJobStep(job.id, {
+    step: `Fetching HTML from ${input.url}...`,
+    status: "running",
+  });
+
   const bundle = await executeFetchBundle(input.url);
+
+  await appendJobStep(job.id, {
+    step: "Fetching HTML complete",
+    status: "completed",
+    output: { bundleCount: bundle.bundles.length },
+  });
+
+  await appendJobStep(job.id, {
+    step: "Scanning bundles for leaked secrets...",
+    status: "running",
+  });
+
   await executeGrepLeaks({ html: bundle.html, bundles: bundle.bundles });
 
   await finalizeAuditJob(job);
@@ -203,7 +243,14 @@ async function runDeterministicFix(job: AgentJob): Promise<void> {
 
 export async function runAgentJob(jobId: string): Promise<void> {
   const job = await getJobById(jobId);
-  if (!job || job.status !== "queued") return;
+  if (!job) {
+    throw new Error(`Job not found: ${jobId}`);
+  }
+
+  if (job.status !== "queued") {
+    console.log(`[runAgentJob] job ${jobId} skipped — status is ${job.status}`);
+    return;
+  }
 
   await runWithJobContext(
     { jobId: job.id, jobType: job.type, input: job.input },
@@ -255,6 +302,8 @@ export async function runAgentJob(jobId: string): Promise<void> {
         } catch {
           // ignore invalid transition
         }
+
+        throw error;
       }
     }
   );
